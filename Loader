@@ -14063,19 +14063,220 @@ local function setQueuedExperience(entry)
 	updateQueueIndicators()
 end
 
+local isLaunching = false
+
 local function launchExperience(entry)
-	if not entry then return end
+	if not entry or isLaunching then return end
 	if entry.comingSoon then
 		if toastNotificationsEnabled then
 			showToast(entry.name, "Coming soon — check Discord for updates", PALETTE.SoonText)
 		end
 		return
 	end
-	setHubVisibility(false, false)
-	if toastNotificationsEnabled then
-		showToast("Launching " .. entry.name .. "...", "Place ID: " .. tostring(entry.placeId), PALETTE.Accent)
-	end
+	isLaunching = true
+
+	-- Full-window sleek loading animation overlay
+	local loadOverlay = create("Frame", {
+		Name = "LaunchOverlay",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.fromRGB(11, 12, 18),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 120,
+	}, main)
+	addCorner(loadOverlay, 12)
+
+	local centerBox = create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(320, 190),
+		BackgroundColor3 = PALETTE.SurfaceBg,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 121,
+	}, loadOverlay)
+	addCorner(centerBox, 12)
+	local boxStroke = addStroke(centerBox, PALETTE.Accent, 1.2, 1)
+
+	-- Spinning glow ring
+	local ringHolder = create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 22),
+		Size = UDim2.fromOffset(52, 52),
+		BackgroundColor3 = PALETTE.AccentSoft,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 122,
+	}, centerBox)
+	addCorner(ringHolder, 26)
+	local ringStroke = addStroke(ringHolder, PALETTE.AccentBright, 2.5, 1)
+	local ringGrad = create("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, PALETTE.AccentBright),
+			ColorSequenceKeypoint.new(0.5, PALETTE.Cyan),
+			ColorSequenceKeypoint.new(1, PALETTE.AccentDark),
+		}),
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.65, 0.25),
+			NumberSequenceKeypoint.new(1, 0.92),
+		}),
+	}, ringStroke)
+
+	local ringLogo = create("TextLabel", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Text = "S",
+		Font = Enum.Font.GothamBlack,
+		TextSize = 22,
+		TextColor3 = PALETTE.TextPrimary,
+		TextTransparency = 1,
+		ZIndex = 123,
+	}, ringHolder)
+
+	local loadTitle = create("TextLabel", {
+		Position = UDim2.fromOffset(16, 84),
+		Size = UDim2.new(1, -32, 0, 22),
+		BackgroundTransparency = 1,
+		Text = "Loading " .. tostring(entry.name),
+		Font = Enum.Font.GothamBold,
+		TextSize = 15,
+		TextColor3 = PALETTE.TextPrimary,
+		TextTransparency = 1,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 122,
+	}, centerBox)
+
+	local loadStatus = create("TextLabel", {
+		Position = UDim2.fromOffset(16, 108),
+		Size = UDim2.new(1, -32, 0, 16),
+		BackgroundTransparency = 1,
+		Text = "Initializing loader...",
+		Font = Enum.Font.Gotham,
+		TextSize = 11,
+		TextColor3 = PALETTE.TextSecondary,
+		TextTransparency = 1,
+		ZIndex = 122,
+	}, centerBox)
+
+	local barTrack = create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 138),
+		Size = UDim2.new(1, -48, 0, 6),
+		BackgroundColor3 = PALETTE.InputBg,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		ZIndex = 122,
+	}, centerBox)
+	addCorner(barTrack, 3)
+
+	local barFill = create("Frame", {
+		Size = UDim2.new(0, 0, 1, 0),
+		BackgroundColor3 = PALETTE.Accent,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 123,
+	}, barTrack)
+	addCorner(barFill, 3)
+	create("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, PALETTE.AccentDark),
+			ColorSequenceKeypoint.new(0.6, PALETTE.AccentBright),
+			ColorSequenceKeypoint.new(1, PALETTE.Cyan),
+		}),
+	}, barFill)
+
+	local pctLabel = create("TextLabel", {
+		Position = UDim2.fromOffset(24, 150),
+		Size = UDim2.new(1, -48, 0, 16),
+		BackgroundTransparency = 1,
+		Text = "0%",
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		TextColor3 = PALETTE.AccentBright,
+		TextTransparency = 1,
+		ZIndex = 122,
+	}, centerBox)
+
+	-- Fade in overlay
+	tween(loadOverlay, 0.22, { BackgroundTransparency = 0.08 })
+	tween(centerBox, 0.22, { BackgroundTransparency = 0.02 })
+	tween(boxStroke, 0.22, { Transparency = 0.2 })
+	tween(ringHolder, 0.22, { BackgroundTransparency = 0.25 })
+	tween(ringStroke, 0.22, { Transparency = 0 })
+	tween(ringLogo, 0.22, { TextTransparency = 0 })
+	tween(loadTitle, 0.22, { TextTransparency = 0 })
+	tween(loadStatus, 0.22, { TextTransparency = 0 })
+	tween(barTrack, 0.22, { BackgroundTransparency = 0 })
+	tween(barFill, 0.22, { BackgroundTransparency = 0 })
+	tween(pctLabel, 0.22, { TextTransparency = 0 })
+
+	-- Spin the ring smoothly while loading
+	local spinning = true
 	task.spawn(function()
+		local angle = 0
+		while spinning and ringGrad.Parent do
+			angle = (angle + 9) % 360
+			ringGrad.Rotation = angle
+			task.wait(0.016)
+		end
+	end)
+
+	-- Staged progress animation -> smooth close -> fully destroy loader -> launch game script
+	task.spawn(function()
+		local stages = {
+			{ pct = 0.30, label = "Initializing environment...", waitTime = 0.32 },
+			{ pct = 0.68, label = "Loading modules...",          waitTime = 0.40 },
+			{ pct = 1.00, label = "Launching interface...",      waitTime = 0.34 },
+		}
+
+		local curPct = 0
+		for _, st in ipairs(stages) do
+			if not gui.Parent then spinning = false return end
+			loadStatus.Text = st.label
+			tween(barFill, st.waitTime, { Size = UDim2.new(st.pct, 0, 1, 0) }, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+			local steps = 10
+			local stepDt = st.waitTime / steps
+			for s = 1, steps do
+				curPct = curPct + ((st.pct - curPct) / (steps - s + 1))
+				if pctLabel.Parent then
+					pctLabel.Text = tostring(math.floor(curPct * 100 + 0.5)) .. "%"
+				end
+				task.wait(stepDt)
+			end
+		end
+
+		if pctLabel.Parent then
+			pctLabel.Text = "100%"
+			pctLabel.TextColor3 = PALETTE.Green
+			loadStatus.Text = "Ready!"
+			loadStatus.TextColor3 = PALETTE.Green
+			tween(boxStroke, 0.16, { Color = PALETTE.Green })
+		end
+		task.wait(0.24)
+		spinning = false
+
+		-- Smooth fade + shrink out, then fully destroy the loader GUI
+		if main.Parent then
+			local targetScale = getTargetScale()
+			tween(uiScale, 0.20, { Scale = targetScale * 0.90 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+			local fadeItems = collectFadeTargets()
+			for _, item in ipairs(fadeItems) do
+				if item.obj.Parent then
+					tween(item.obj, 0.18, { [item.prop] = 1 })
+				end
+			end
+			task.wait(0.22)
+		end
+
+		if floatingToggle and floatingToggle.Parent then
+			floatingToggle:Destroy()
+		end
+		if gui and gui.Parent then
+			gui:Destroy()
+		end
+
 		local ok, err = pcall(onLaunchExperience, entry)
 		if not ok then
 			warn("[SmoovHub] onLaunchExperience error: " .. tostring(err))
