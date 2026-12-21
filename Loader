@@ -1,0 +1,2424 @@
+--[[
+	Smoov.lol — Multi-Experience Hub Loader
+	Standalone Luau Script (PC, Mobile & Controller compatible)
+	Mounts cleanly to CoreGui (with PlayerGui fallback) as "SmoovHubGui".
+]]
+
+-- ============================================================================
+-- 1. EDITABLE CONFIGURATION & LAUNCH CALLBACK
+-- ============================================================================
+
+local AUTO_LAUNCH_ON_JOIN = false
+local DISCORD_INVITE = "discord.gg/aBYAZtsKr"
+
+-- Edit experience titles, Place IDs, badges, highlights, URLs, or per-game callbacks here:
+local EXPERIENCES = {
+	{
+		name = "Fight in a School",
+		placeId = 17698425045,
+		badge = "FEATURED",
+		comingSoon = false,
+		highlights = {
+			"Auto Light Tap V.2",
+			"Hitbox Expander & 0 Delay",
+			"Combat ESP & Outfit Studio",
+		},
+		url = "", -- Paste your Fight in a School raw loadstring URL here
+		callback = nil,
+	},
+	{
+		name = "Urban Reload",
+		placeId = 84448037861644,
+		badge = "SOON",
+		comingSoon = true,
+		highlights = {
+			"Coming Soon",
+			"In Development",
+		},
+		url = "",
+		callback = nil,
+	},
+	{
+		name = "Baddies",
+		placeId = 11158043705,
+		badge = "SOON",
+		comingSoon = true,
+		highlights = {
+			"Coming Soon",
+			"In Development",
+		},
+		url = "",
+		callback = nil,
+	},
+	{
+		name = "Practical Basketball",
+		placeId = 0,
+		badge = "SOON",
+		comingSoon = true,
+		highlights = {
+			"Coming Soon",
+			"In Development",
+		},
+		url = "",
+		callback = nil,
+	},
+	{
+		name = "NFL Universe",
+		placeId = 2338325648,
+		badge = "SOON",
+		comingSoon = true,
+		highlights = {
+			"Coming Soon",
+			"In Development",
+		},
+		url = "",
+		callback = nil,
+	},
+}
+
+-- Single clean callback invoked whenever an active experience is launched
+local function onLaunchExperience(entry)
+	if entry.comingSoon then return end
+	print(string.format("[Smoov.lol] Launching: %s (PlaceId: %s)", tostring(entry.name), tostring(entry.placeId)))
+
+	if type(entry.callback) == "function" then
+		entry.callback(entry)
+		return
+	end
+
+	if type(entry.url) == "string" and entry.url ~= "" then
+		local ok, err = pcall(function()
+			loadstring(game:HttpGet(entry.url))()
+		end)
+		if not ok then
+			warn("[Smoov.lol] Load error: " .. tostring(err))
+		end
+	end
+end
+
+-- ============================================================================
+-- 2. SERVICES & INSTANCE SETUP
+-- ============================================================================
+
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- Destroy any previous instance on re-run
+for _, container in ipairs({ CoreGui, playerGui }) do
+	if container then
+		local existing = container:FindFirstChild("SmoovHubGui")
+		if existing then existing:Destroy() end
+	end
+end
+
+local isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local currentPlaceId = game.PlaceId
+
+-- ============================================================================
+-- 3. THEME PALETTE & DESIGN TOKENS
+-- ============================================================================
+
+local PALETTE = {
+	WindowBg       = Color3.fromRGB(16, 17, 23),
+	TopBarBg       = Color3.fromRGB(20, 22, 30),
+	SidebarBg      = Color3.fromRGB(18, 20, 27),
+	SurfaceBg      = Color3.fromRGB(23, 25, 35),
+	SurfaceHover   = Color3.fromRGB(29, 32, 44),
+	SurfaceSoon    = Color3.fromRGB(18, 19, 25),
+	InputBg        = Color3.fromRGB(13, 14, 20),
+	Border         = Color3.fromRGB(43, 47, 63),
+	BorderBright   = Color3.fromRGB(68, 74, 98),
+	BorderSoon     = Color3.fromRGB(34, 36, 46),
+
+	Accent         = Color3.fromRGB(139, 92, 246),
+	AccentBright   = Color3.fromRGB(162, 120, 255),
+	AccentDark     = Color3.fromRGB(104, 61, 212),
+	AccentSoft     = Color3.fromRGB(36, 28, 62),
+
+	TextPrimary    = Color3.fromRGB(242, 245, 252),
+	TextSecondary  = Color3.fromRGB(178, 185, 205),
+	TextMuted      = Color3.fromRGB(115, 122, 145),
+	TextDisabled   = Color3.fromRGB(82, 86, 102),
+
+	Green          = Color3.fromRGB(34, 197, 94),
+	GreenBg        = Color3.fromRGB(19, 46, 33),
+	Gold           = Color3.fromRGB(245, 158, 11),
+	GoldBg         = Color3.fromRGB(50, 36, 16),
+	Cyan           = Color3.fromRGB(56, 189, 248),
+	CyanBg         = Color3.fromRGB(18, 42, 58),
+	Red            = Color3.fromRGB(239, 68, 68),
+	RedBg          = Color3.fromRGB(54, 22, 26),
+	SoonText       = Color3.fromRGB(125, 130, 148),
+	SoonBg         = Color3.fromRGB(30, 32, 42),
+	SoonStroke     = Color3.fromRGB(56, 60, 74),
+	White          = Color3.fromRGB(255, 255, 255),
+}
+
+local BADGE_STYLES = {
+	CURRENT  = { text = PALETTE.Green,    bg = PALETTE.GreenBg, stroke = Color3.fromRGB(34, 140, 74) },
+	FEATURED = { text = PALETTE.Gold,     bg = PALETTE.GoldBg,  stroke = Color3.fromRGB(168, 110, 20) },
+	UPDATED  = { text = PALETTE.Cyan,     bg = PALETTE.CyanBg,  stroke = Color3.fromRGB(40, 130, 175) },
+	ACTIVE   = { text = PALETTE.Green,    bg = PALETTE.GreenBg, stroke = Color3.fromRGB(32, 125, 68) },
+	SOON     = { text = PALETTE.SoonText, bg = PALETTE.SoonBg,  stroke = PALETTE.SoonStroke },
+}
+
+-- ============================================================================
+-- 4. UI HELPERS
+-- ============================================================================
+
+local function create(className, props, parent)
+	local inst = Instance.new(className)
+	for k, v in pairs(props) do
+		inst[k] = v
+	end
+	inst.Parent = parent
+	return inst
+end
+
+local function addCorner(parent, px)
+	return create("UICorner", { CornerRadius = UDim.new(0, px) }, parent)
+end
+
+local function addStroke(parent, color, thickness, transparency)
+	return create("UIStroke", {
+		Color = color or PALETTE.Border,
+		Thickness = thickness or 1,
+		Transparency = transparency or 0,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	}, parent)
+end
+
+local function addPadding(parent, top, right, bottom, left)
+	return create("UIPadding", {
+		PaddingTop = UDim.new(0, top),
+		PaddingRight = UDim.new(0, right or top),
+		PaddingBottom = UDim.new(0, bottom or top),
+		PaddingLeft = UDim.new(0, left or right or top),
+	}, parent)
+end
+
+local function tween(obj, duration, props, style, dir)
+	local info = TweenInfo.new(
+		duration or 0.18,
+		style or Enum.EasingStyle.Quad,
+		dir or Enum.EasingDirection.Out
+	)
+	local tw = TweenService:Create(obj, info, props)
+	tw:Play()
+	return tw
+end
+
+local function isPointerInput(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch
+end
+
+local function copyToClipboard(text)
+	if type(setclipboard) == "function" then
+		local ok = pcall(setclipboard, text)
+		if ok then return true end
+	end
+	if type(toclipboard) == "function" then
+		local ok = pcall(toclipboard, text)
+		if ok then return true end
+	end
+	return false
+end
+
+-- ============================================================================
+-- 5. SCREEN GUI & TOAST NOTIFICATION SYSTEM
+-- ============================================================================
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "SmoovHubGui"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.DisplayOrder = 100
+local mounted = pcall(function() gui.Parent = CoreGui end)
+if not mounted or not gui.Parent then
+	gui.Parent = playerGui
+end
+
+local toastHolder = create("Frame", {
+	Name = "ToastContainer",
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 22),
+	Size = UDim2.fromOffset(340, 200),
+	BackgroundTransparency = 1,
+	ZIndex = 200,
+}, gui)
+
+create("UIListLayout", {
+	FillDirection = Enum.FillDirection.Vertical,
+	HorizontalAlignment = Enum.HorizontalAlignment.Center,
+	Padding = UDim.new(0, 8),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, toastHolder)
+
+local toastOrder = 0
+local function showToast(titleText, subText, accentColor)
+	if not gui.Parent then return end
+	toastOrder += 1
+	local accent = accentColor or PALETTE.Accent
+
+	local toast = create("Frame", {
+		Name = "Toast",
+		LayoutOrder = toastOrder,
+		Size = UDim2.fromOffset(310, 52),
+		BackgroundColor3 = PALETTE.TopBarBg,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		ZIndex = 201,
+	}, toastHolder)
+	addCorner(toast, 10)
+	local tStroke = addStroke(toast, accent, 1, 1)
+
+	local bar = create("Frame", {
+		Size = UDim2.new(0, 4, 1, 0),
+		BackgroundColor3 = accent,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 202,
+	}, toast)
+
+	local titleLbl = create("TextLabel", {
+		Position = UDim2.fromOffset(14, 7),
+		Size = UDim2.new(1, -24, 0, 18),
+		BackgroundTransparency = 1,
+		Text = titleText,
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		TextColor3 = PALETTE.TextPrimary,
+		TextTransparency = 1,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 202,
+	}, toast)
+
+	local subLbl = create("TextLabel", {
+		Position = UDim2.fromOffset(14, 26),
+		Size = UDim2.new(1, -24, 0, 16),
+		BackgroundTransparency = 1,
+		Text = subText or "",
+		Font = Enum.Font.Gotham,
+		TextSize = 11,
+		TextColor3 = PALETTE.TextSecondary,
+		TextTransparency = 1,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 202,
+	}, toast)
+
+	local prog = create("Frame", {
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.fromScale(0, 1),
+		Size = UDim2.new(1, 0, 0, 2),
+		BackgroundColor3 = accent,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 203,
+	}, toast)
+
+	tween(toast, 0.22, { BackgroundTransparency = 0.04 })
+	tween(tStroke, 0.22, { Transparency = 0.25 })
+	tween(bar, 0.22, { BackgroundTransparency = 0 })
+	tween(titleLbl, 0.22, { TextTransparency = 0 })
+	tween(subLbl, 0.22, { TextTransparency = 0 })
+	tween(prog, 0.22, { BackgroundTransparency = 0.1 })
+
+	tween(prog, 2.6, { Size = UDim2.new(0, 0, 0, 2) }, Enum.EasingStyle.Linear)
+
+	task.delay(2.6, function()
+		if not toast.Parent then return end
+		local out = tween(toast, 0.25, { BackgroundTransparency = 1 })
+		tween(tStroke, 0.25, { Transparency = 1 })
+		tween(bar, 0.25, { BackgroundTransparency = 1 })
+		tween(titleLbl, 0.25, { TextTransparency = 1 })
+		tween(subLbl, 0.25, { TextTransparency = 1 })
+		tween(prog, 0.25, { BackgroundTransparency = 1 })
+		out.Completed:Connect(function()
+			if toast.Parent then toast:Destroy() end
+		end)
+	end)
+end
+
+-- ============================================================================
+-- 6. STATE & EXPERIENCE DETECTION
+-- ============================================================================
+
+local startClock = os.clock()
+local activeTab = "Games List"
+local queuedEntry = nil
+local currentDetectedEntry = nil
+local autoLaunchOnJoin = AUTO_LAUNCH_ON_JOIN
+local toastNotificationsEnabled = true
+local userScaleMultiplier = 1.0
+local searchQuery = ""
+local isHubVisible = true
+local isMinimized = false
+
+local orderedExperiences = {}
+for idx, exp in ipairs(EXPERIENCES) do
+	local isSoon = exp.comingSoon == true
+	local isMatch = (not isSoon) and (type(exp.placeId) == "number" and exp.placeId > 0 and exp.placeId == currentPlaceId)
+	local copy = {
+		index = idx,
+		name = exp.name,
+		placeId = exp.placeId,
+		badge = isSoon and "SOON" or (exp.badge or "ACTIVE"),
+		comingSoon = isSoon,
+		highlights = exp.highlights or {},
+		url = exp.url,
+		callback = exp.callback,
+		isCurrent = isMatch,
+	}
+	if copy.isCurrent then
+		currentDetectedEntry = copy
+	end
+	table.insert(orderedExperiences, copy)
+end
+
+-- Sort active/current games to the top, coming soon games below
+table.sort(orderedExperiences, function(a, b)
+	if a.isCurrent ~= b.isCurrent then
+		return a.isCurrent
+	end
+	if a.comingSoon ~= b.comingSoon then
+		return not a.comingSoon
+	end
+	return a.index < b.index
+end)
+
+-- ============================================================================
+-- 7. MAIN HUB WINDOW (760 x 480)
+-- ============================================================================
+
+local WINDOW_W, WINDOW_H = 760, 480
+
+local main = create("Frame", {
+	Name = "MainWindow",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(WINDOW_W, WINDOW_H),
+	BackgroundColor3 = PALETTE.WindowBg,
+	BorderSizePixel = 0,
+	ClipsDescendants = true,
+	ZIndex = 10,
+}, gui)
+addCorner(main, 12)
+local mainStroke = addStroke(main, PALETTE.Border, 1, 0)
+
+local topGlow = create("Frame", {
+	Name = "TopGlow",
+	Size = UDim2.new(1, 0, 0, 2),
+	BackgroundColor3 = PALETTE.Accent,
+	BackgroundTransparency = 0.25,
+	BorderSizePixel = 0,
+	ZIndex = 15,
+}, main)
+create("UIGradient", {
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.25, 0.2),
+		NumberSequenceKeypoint.new(0.5, 0),
+		NumberSequenceKeypoint.new(0.75, 0.2),
+		NumberSequenceKeypoint.new(1, 1),
+	}),
+}, topGlow)
+
+local uiScale = create("UIScale", { Scale = 1 }, main)
+
+local function getTargetScale()
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local fit = math.min((vp.X - 24) / WINDOW_W, (vp.Y - 24) / WINDOW_H, 1)
+	local base = math.clamp(fit, 0.44, 1)
+	return math.clamp(base * userScaleMultiplier, 0.42, 1.15)
+end
+
+local function updateResponsiveScale()
+	uiScale.Scale = getTargetScale()
+end
+updateResponsiveScale()
+if workspace.CurrentCamera then
+	workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateResponsiveScale)
+end
+
+-- ============================================================================
+-- 8. FLOATING RESTORE / MOBILE TOGGLE BUTTON
+-- ============================================================================
+
+local floatingToggle = create("TextButton", {
+	Name = "SmoovFloatingToggle",
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 16, 0.45, 0),
+	Size = UDim2.fromOffset(48, 48),
+	BackgroundColor3 = PALETTE.TopBarBg,
+	AutoButtonColor = false,
+	Text = "",
+	BorderSizePixel = 0,
+	Visible = false,
+	ZIndex = 150,
+}, gui)
+addCorner(floatingToggle, 12)
+addStroke(floatingToggle, PALETTE.Accent, 1.5, 0.15)
+
+create("TextLabel", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	Text = "S",
+	Font = Enum.Font.GothamBlack,
+	TextSize = 22,
+	TextColor3 = PALETTE.TextPrimary,
+	ZIndex = 151,
+}, floatingToggle)
+
+local floatingDot = create("Frame", {
+	AnchorPoint = Vector2.new(1, 1),
+	Position = UDim2.new(1, -5, 1, -5),
+	Size = UDim2.fromOffset(7, 7),
+	BackgroundColor3 = PALETTE.Green,
+	BorderSizePixel = 0,
+	ZIndex = 152,
+}, floatingToggle)
+addCorner(floatingDot, 4)
+
+-- ============================================================================
+-- 9. SMOOTH WINDOW FADE / OPEN / CLOSE / MINIMIZE ENGINE
+-- ============================================================================
+
+local baseTransparencies = setmetatable({}, { __mode = "k" })
+local fadeToken = 0
+
+local function recordBaseProp(obj, prop, list)
+	local store = baseTransparencies[obj]
+	if not store then
+		store = {}
+		baseTransparencies[obj] = store
+	end
+	if store[prop] == nil then
+		store[prop] = obj[prop]
+	end
+	if store[prop] < 1 then
+		table.insert(list, { obj = obj, prop = prop, base = store[prop] })
+	end
+end
+
+local function collectFadeTargets()
+	local items = {}
+	recordBaseProp(main, "BackgroundTransparency", items)
+	recordBaseProp(mainStroke, "Transparency", items)
+	for _, obj in ipairs(main:GetDescendants()) do
+		if obj:IsA("GuiObject") then
+			recordBaseProp(obj, "BackgroundTransparency", items)
+			if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+				recordBaseProp(obj, "TextTransparency", items)
+			elseif obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+				recordBaseProp(obj, "ImageTransparency", items)
+			elseif obj:IsA("ScrollingFrame") then
+				recordBaseProp(obj, "ScrollBarImageTransparency", items)
+			end
+		elseif obj:IsA("UIStroke") then
+			recordBaseProp(obj, "Transparency", items)
+		end
+	end
+	return items
+end
+
+local function setHubVisibility(show, minimizedFlag)
+	fadeToken += 1
+	local myToken = fadeToken
+	isHubVisible = show
+	isMinimized = (minimizedFlag == true) and (not show)
+
+	local items = collectFadeTargets()
+
+	if show then
+		for _, item in ipairs(items) do
+			if item.obj.Parent then
+				item.obj[item.prop] = 1
+			end
+		end
+		main.Visible = true
+		floatingToggle.Visible = false
+
+		for _, item in ipairs(items) do
+			if item.obj.Parent then
+				tween(item.obj, 0.2, { [item.prop] = item.base })
+			end
+		end
+		local targetScale = getTargetScale()
+		uiScale.Scale = targetScale * 0.95
+		tween(uiScale, 0.2, { Scale = targetScale }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	else
+		for _, item in ipairs(items) do
+			if item.obj.Parent then
+				tween(item.obj, 0.18, { [item.prop] = 1 })
+			end
+		end
+		local targetScale = getTargetScale()
+		tween(uiScale, 0.18, { Scale = targetScale * 0.95 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
+		task.delay(0.19, function()
+			if fadeToken ~= myToken or not main.Parent then return end
+			main.Visible = false
+			for _, item in ipairs(items) do
+				if item.obj.Parent then
+					item.obj[item.prop] = item.base
+				end
+			end
+			uiScale.Scale = getTargetScale()
+			if isMinimized or isMobile then
+				floatingToggle.Visible = true
+			end
+		end)
+	end
+end
+
+-- ============================================================================
+-- 10. TOP BAR (HEIGHT: 48px)
+-- ============================================================================
+
+local TOPBAR_H = 48
+local topBar = create("Frame", {
+	Name = "TopBar",
+	Size = UDim2.new(1, 0, 0, TOPBAR_H),
+	BackgroundColor3 = PALETTE.TopBarBg,
+	BorderSizePixel = 0,
+	ZIndex = 12,
+}, main)
+
+create("Frame", {
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.fromScale(0, 1),
+	Size = UDim2.new(1, 0, 0, 1),
+	BackgroundColor3 = PALETTE.Border,
+	BorderSizePixel = 0,
+	ZIndex = 13,
+}, topBar)
+
+local topLeft = create("Frame", {
+	Position = UDim2.fromOffset(14, 0),
+	Size = UDim2.new(0.6, 0, 1, 0),
+	BackgroundTransparency = 1,
+	ZIndex = 13,
+}, topBar)
+
+create("UIListLayout", {
+	FillDirection = Enum.FillDirection.Horizontal,
+	VerticalAlignment = Enum.VerticalAlignment.Center,
+	Padding = UDim.new(0, 8),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, topLeft)
+
+local logoBadge = create("Frame", {
+	LayoutOrder = 1,
+	Size = UDim2.fromOffset(76, 24),
+	BackgroundColor3 = PALETTE.AccentSoft,
+	BorderSizePixel = 0,
+	ZIndex = 14,
+}, topLeft)
+addCorner(logoBadge, 6)
+addStroke(logoBadge, PALETTE.Accent, 1, 0.25)
+
+create("TextLabel", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	Text = "SMOOV.LOL",
+	Font = Enum.Font.GothamBlack,
+	TextSize = 10,
+	TextColor3 = PALETTE.AccentBright,
+	ZIndex = 15,
+}, logoBadge)
+
+create("TextLabel", {
+	LayoutOrder = 2,
+	Size = UDim2.fromOffset(205, 24),
+	BackgroundTransparency = 1,
+	Text = "Smoov.lol — Experience Hub",
+	Font = Enum.Font.GothamBold,
+	TextSize = 13,
+	TextColor3 = PALETTE.TextPrimary,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	ZIndex = 14,
+}, topLeft)
+
+local onlinePill = create("Frame", {
+	LayoutOrder = 3,
+	Size = UDim2.fromOffset(66, 20),
+	BackgroundColor3 = PALETTE.GreenBg,
+	BorderSizePixel = 0,
+	ZIndex = 14,
+}, topLeft)
+addCorner(onlinePill, 10)
+addStroke(onlinePill, Color3.fromRGB(34, 145, 76), 1, 0.2)
+
+local onlineDot = create("Frame", {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 7, 0.5, 0),
+	Size = UDim2.fromOffset(6, 6),
+	BackgroundColor3 = PALETTE.Green,
+	BorderSizePixel = 0,
+	ZIndex = 15,
+}, onlinePill)
+addCorner(onlineDot, 3)
+
+create("TextLabel", {
+	Position = UDim2.fromOffset(17, 0),
+	Size = UDim2.new(1, -20, 1, 0),
+	BackgroundTransparency = 1,
+	Text = "ONLINE",
+	Font = Enum.Font.GothamBold,
+	TextSize = 9,
+	TextColor3 = PALETTE.Green,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 15,
+}, onlinePill)
+
+local topRight = create("Frame", {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -12, 0, 0),
+	Size = UDim2.new(0.4, 0, 1, 0),
+	BackgroundTransparency = 1,
+	ZIndex = 13,
+}, topBar)
+
+create("UIListLayout", {
+	FillDirection = Enum.FillDirection.Horizontal,
+	HorizontalAlignment = Enum.HorizontalAlignment.Right,
+	VerticalAlignment = Enum.VerticalAlignment.Center,
+	Padding = UDim.new(0, 8),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, topRight)
+
+local discordPill = create("TextButton", {
+	Name = "DiscordButton",
+	LayoutOrder = 1,
+	Size = UDim2.fromOffset(146, 26),
+	BackgroundColor3 = PALETTE.SurfaceBg,
+	AutoButtonColor = false,
+	Text = DISCORD_INVITE,
+	Font = Enum.Font.GothamMedium,
+	TextSize = 11,
+	TextColor3 = PALETTE.TextSecondary,
+	BorderSizePixel = 0,
+	ZIndex = 14,
+}, topRight)
+addCorner(discordPill, 6)
+local discordStroke = addStroke(discordPill, PALETTE.Border, 1, 0)
+
+discordPill.MouseEnter:Connect(function()
+	tween(discordPill, 0.14, { BackgroundColor3 = PALETTE.SurfaceHover, TextColor3 = PALETTE.TextPrimary })
+	tween(discordStroke, 0.14, { Color = PALETTE.Accent })
+end)
+discordPill.MouseLeave:Connect(function()
+	tween(discordPill, 0.14, { BackgroundColor3 = PALETTE.SurfaceBg, TextColor3 = PALETTE.TextSecondary })
+	tween(discordStroke, 0.14, { Color = PALETTE.Border })
+end)
+discordPill.MouseButton1Click:Connect(function()
+	local copied = copyToClipboard("https://" .. DISCORD_INVITE)
+	discordPill.Text = copied and "Copied Invite!" or DISCORD_INVITE
+	if toastNotificationsEnabled then
+		showToast("Community Invite", copied and ("Copied " .. DISCORD_INVITE .. " to clipboard") or ("Join at " .. DISCORD_INVITE), PALETTE.Accent)
+	end
+	task.delay(1.4, function()
+		if discordPill.Parent then
+			discordPill.Text = DISCORD_INVITE
+		end
+	end)
+end)
+
+local function makeWindowButton(text, order, hoverBg, hoverText)
+	local btn = create("TextButton", {
+		LayoutOrder = order,
+		Size = UDim2.fromOffset(26, 26),
+		BackgroundColor3 = PALETTE.SurfaceBg,
+		AutoButtonColor = false,
+		Text = text,
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		TextColor3 = PALETTE.TextSecondary,
+		BorderSizePixel = 0,
+		ZIndex = 14,
+	}, topRight)
+	addCorner(btn, 6)
+	local st = addStroke(btn, PALETTE.Border, 1, 0)
+	btn.MouseEnter:Connect(function()
+		tween(btn, 0.12, { BackgroundColor3 = hoverBg, TextColor3 = hoverText or PALETTE.White })
+		tween(st, 0.12, { Color = hoverBg })
+	end)
+	btn.MouseLeave:Connect(function()
+		tween(btn, 0.12, { BackgroundColor3 = PALETTE.SurfaceBg, TextColor3 = PALETTE.TextSecondary })
+		tween(st, 0.12, { Color = PALETTE.Border })
+	end)
+	return btn
+end
+
+local minBtn = makeWindowButton("-", 2, PALETTE.SurfaceHover, PALETTE.TextPrimary)
+local closeBtn = makeWindowButton("X", 3, PALETTE.Red, PALETTE.White)
+
+minBtn.MouseButton1Click:Connect(function()
+	setHubVisibility(false, true)
+end)
+closeBtn.MouseButton1Click:Connect(function()
+	setHubVisibility(false, false)
+	if toastNotificationsEnabled and not isMobile then
+		showToast("Smoov.lol Minimized", "Press RightControl (or DPadLeft) to reopen", PALETTE.Accent)
+	end
+end)
+
+-- Drag window by TopBar
+local draggingWin, dragStartPos, winStartPos
+topBar.InputBegan:Connect(function(input)
+	if isPointerInput(input) then
+		draggingWin = true
+		dragStartPos = input.Position
+		winStartPos = main.Position
+		local endConn
+		endConn = input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				draggingWin = false
+				if endConn then endConn:Disconnect() end
+			end
+		end)
+	end
+end)
+
+-- Drag floating toggle button
+local floatDragging, floatDragStart, floatStartPos, floatMoved
+floatingToggle.InputBegan:Connect(function(input)
+	if isPointerInput(input) then
+		floatDragging = true
+		floatMoved = false
+		floatDragStart = input.Position
+		floatStartPos = floatingToggle.Position
+		tween(floatingToggle, 0.08, { Size = UDim2.fromOffset(44, 44) })
+		local endConn
+		endConn = input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				floatDragging = false
+				tween(floatingToggle, 0.1, { Size = UDim2.fromOffset(48, 48) })
+				if endConn then endConn:Disconnect() end
+				if not floatMoved then
+					setHubVisibility(true, false)
+				end
+			end
+		end)
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	if draggingWin then
+		local delta = input.Position - dragStartPos
+		main.Position = UDim2.new(
+			winStartPos.X.Scale, winStartPos.X.Offset + delta.X,
+			winStartPos.Y.Scale, winStartPos.Y.Offset + delta.Y
+		)
+	elseif floatDragging then
+		local delta = input.Position - floatDragStart
+		if delta.Magnitude > 6 then
+			floatMoved = true
+		end
+		local cam = workspace.CurrentCamera
+		local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+		local nx = math.clamp(floatStartPos.X.Offset + delta.X, 6, math.max(10, vp.X - 54))
+		local ny = math.clamp(floatStartPos.Y.Offset + delta.Y, 6, math.max(10, vp.Y - 54))
+		floatingToggle.Position = UDim2.new(floatStartPos.X.Scale, nx, floatStartPos.Y.Scale, ny)
+	end
+end)
+
+-- ============================================================================
+-- 11. BOTTOM STATUS BAR (HEIGHT: 30px)
+-- ============================================================================
+
+local STATUS_H = 30
+local statusBar = create("Frame", {
+	Name = "StatusBar",
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.fromScale(0, 1),
+	Size = UDim2.new(1, 0, 0, STATUS_H),
+	BackgroundColor3 = PALETTE.TopBarBg,
+	BorderSizePixel = 0,
+	ZIndex = 12,
+}, main)
+
+create("Frame", {
+	Size = UDim2.new(1, 0, 0, 1),
+	BackgroundColor3 = PALETTE.Border,
+	BorderSizePixel = 0,
+	ZIndex = 13,
+}, statusBar)
+
+local statusLeftDot = create("Frame", {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 14, 0.5, 0),
+	Size = UDim2.fromOffset(7, 7),
+	BackgroundColor3 = PALETTE.TextMuted,
+	BorderSizePixel = 0,
+	ZIndex = 13,
+}, statusBar)
+addCorner(statusLeftDot, 4)
+
+local statusTextLabel = create("TextLabel", {
+	Position = UDim2.fromOffset(28, 0),
+	Size = UDim2.new(1, -140, 1, 0),
+	BackgroundTransparency = 1,
+	Text = "Queue: None Selected -> Ready",
+	Font = Enum.Font.GothamMedium,
+	TextSize = 11,
+	TextColor3 = PALETTE.TextSecondary,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	ZIndex = 13,
+}, statusBar)
+
+create("TextLabel", {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -14, 0, 0),
+	Size = UDim2.fromOffset(90, STATUS_H),
+	BackgroundTransparency = 1,
+	Text = "SMOOV V2",
+	Font = Enum.Font.GothamBold,
+	TextSize = 11,
+	TextColor3 = PALETTE.AccentBright,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	ZIndex = 13,
+}, statusBar)
+
+-- ============================================================================
+-- 12. LEFT SIDEBAR (170px WIDE) + PLAYER PROFILE CARD
+-- ============================================================================
+
+local SIDEBAR_W = 170
+local sidebar = create("Frame", {
+	Name = "Sidebar",
+	Position = UDim2.fromOffset(0, TOPBAR_H),
+	Size = UDim2.new(0, SIDEBAR_W, 1, -(TOPBAR_H + STATUS_H)),
+	BackgroundColor3 = PALETTE.SidebarBg,
+	BorderSizePixel = 0,
+	ZIndex = 11,
+}, main)
+
+create("Frame", {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.fromScale(1, 0),
+	Size = UDim2.new(0, 1, 1, 0),
+	BackgroundColor3 = PALETTE.Border,
+	BorderSizePixel = 0,
+	ZIndex = 12,
+}, sidebar)
+
+local navContainer = create("Frame", {
+	Position = UDim2.fromOffset(10, 12),
+	Size = UDim2.new(1, -20, 1, -86),
+	BackgroundTransparency = 1,
+	ZIndex = 12,
+}, sidebar)
+
+create("UIListLayout", {
+	FillDirection = Enum.FillDirection.Vertical,
+	Padding = UDim.new(0, 5),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, navContainer)
+
+local playerCard = create("Frame", {
+	Name = "PlayerCard",
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.new(0, 10, 1, -10),
+	Size = UDim2.new(1, -20, 0, 56),
+	BackgroundColor3 = PALETTE.SurfaceBg,
+	BorderSizePixel = 0,
+	ZIndex = 12,
+}, sidebar)
+addCorner(playerCard, 9)
+addStroke(playerCard, PALETTE.Border, 1, 0)
+
+local avatarImg = create("ImageLabel", {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 8, 0.5, 0),
+	Size = UDim2.fromOffset(38, 38),
+	BackgroundColor3 = PALETTE.InputBg,
+	Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150", player.UserId),
+	ScaleType = Enum.ScaleType.Crop,
+	BorderSizePixel = 0,
+	ZIndex = 13,
+}, playerCard)
+addCorner(avatarImg, 19)
+addStroke(avatarImg, PALETTE.Accent, 1.2, 0.25)
+
+create("TextLabel", {
+	Position = UDim2.fromOffset(54, 10),
+	Size = UDim2.new(1, -60, 0, 16),
+	BackgroundTransparency = 1,
+	Text = player.DisplayName,
+	Font = Enum.Font.GothamBold,
+	TextSize = 12,
+	TextColor3 = PALETTE.TextPrimary,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	ZIndex = 13,
+}, playerCard)
+
+create("TextLabel", {
+	Position = UDim2.fromOffset(54, 28),
+	Size = UDim2.new(1, -60, 0, 14),
+	BackgroundTransparency = 1,
+	Text = currentDetectedEntry and "In Supported Game" or "Connected • Ready",
+	Font = Enum.Font.Gotham,
+	TextSize = 10,
+	TextColor3 = currentDetectedEntry and PALETTE.Green or PALETTE.TextMuted,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	ZIndex = 13,
+}, playerCard)
+
+-- ============================================================================
+-- 13. CONTENT AREA & NAVIGATION TABS
+-- ============================================================================
+
+local contentArea = create("Frame", {
+	Name = "ContentArea",
+	Position = UDim2.fromOffset(SIDEBAR_W, TOPBAR_H),
+	Size = UDim2.new(1, -SIDEBAR_W, 1, -(TOPBAR_H + STATUS_H)),
+	BackgroundTransparency = 1,
+	ClipsDescendants = true,
+	ZIndex = 11,
+}, main)
+
+local TAB_DEFS = {
+	{ name = "Home",         icon = "H" },
+	{ name = "Games List",   icon = "G" },
+	{ name = "Launch Queue", icon = "Q", hasBadge = true },
+	{ name = "Settings",     icon = "S" },
+	{ name = "Community",    icon = "C" },
+}
+
+local tabButtons = {}
+local pages = {}
+local queueBadgeLabel = nil
+
+local function selectTab(tabName)
+	activeTab = tabName
+	for name, info in pairs(tabButtons) do
+		local isActive = (name == tabName)
+		tween(info.btn, 0.15, {
+			BackgroundColor3 = isActive and PALETTE.AccentSoft or PALETTE.SidebarBg,
+		})
+		tween(info.stroke, 0.15, {
+			Color = isActive and PALETTE.Accent or PALETTE.Border,
+			Transparency = isActive and 0.15 or 1,
+		})
+		tween(info.bar, 0.15, { BackgroundTransparency = isActive and 0 or 1 })
+		tween(info.label, 0.15, { TextColor3 = isActive and PALETTE.TextPrimary or PALETTE.TextSecondary })
+		tween(info.iconBox, 0.15, {
+			BackgroundColor3 = isActive and PALETTE.Accent or PALETTE.SurfaceBg,
+		})
+		tween(info.iconText, 0.15, { TextColor3 = isActive and PALETTE.White or PALETTE.TextMuted })
+		if pages[name] then
+			pages[name].Visible = isActive
+		end
+	end
+end
+
+for idx, def in ipairs(TAB_DEFS) do
+	local btn = create("TextButton", {
+		Name = def.name .. "Nav",
+		LayoutOrder = idx,
+		Size = UDim2.new(1, 0, 0, 36),
+		BackgroundColor3 = PALETTE.SidebarBg,
+		AutoButtonColor = false,
+		Text = "",
+		BorderSizePixel = 0,
+		ZIndex = 13,
+	}, navContainer)
+	addCorner(btn, 8)
+	local btnStroke = addStroke(btn, PALETTE.Border, 1, 1)
+
+	local bar = create("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.fromOffset(3, 20),
+		BackgroundColor3 = PALETTE.Accent,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 14,
+	}, btn)
+	addCorner(bar, 2)
+
+	local iconBox = create("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 9, 0.5, 0),
+		Size = UDim2.fromOffset(20, 20),
+		BackgroundColor3 = PALETTE.SurfaceBg,
+		BorderSizePixel = 0,
+		ZIndex = 14,
+	}, btn)
+	addCorner(iconBox, 5)
+
+	local iconText = create("TextLabel", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Text = def.icon,
+		Font = Enum.Font.GothamBold,
+		TextSize = 10,
+		TextColor3 = PALETTE.TextMuted,
+		ZIndex = 15,
+	}, iconBox)
+
+	local label = create("TextLabel", {
+		Position = UDim2.fromOffset(35, 0),
+		Size = UDim2.new(1, def.hasBadge and -66 or -42, 1, 0),
+		BackgroundTransparency = 1,
+		Text = def.name,
+		Font = Enum.Font.GothamSemibold,
+		TextSize = 12,
+		TextColor3 = PALETTE.TextSecondary,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 14,
+	}, btn)
+
+	if def.hasBadge then
+		local badgeFrame = create("Frame", {
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -8, 0.5, 0),
+			Size = UDim2.fromOffset(22, 18),
+			BackgroundColor3 = PALETTE.SurfaceHover,
+			BorderSizePixel = 0,
+			ZIndex = 14,
+		}, btn)
+		addCorner(badgeFrame, 9)
+		addStroke(badgeFrame, PALETTE.Border, 1, 0)
+
+		queueBadgeLabel = create("TextLabel", {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			Text = "0",
+			Font = Enum.Font.GothamBold,
+			TextSize = 10,
+			TextColor3 = PALETTE.TextSecondary,
+			ZIndex = 15,
+		}, badgeFrame)
+	end
+
+	local page = create("ScrollingFrame", {
+		Name = def.name .. "Page",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 4,
+		ScrollBarImageColor3 = PALETTE.Accent,
+		ScrollBarImageTransparency = 0.3,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		Visible = false,
+		ZIndex = 12,
+	}, contentArea)
+	addPadding(page, 14, 16, 14, 16)
+	pages[def.name] = page
+
+	tabButtons[def.name] = {
+		btn = btn,
+		stroke = btnStroke,
+		bar = bar,
+		iconBox = iconBox,
+		iconText = iconText,
+		label = label,
+	}
+
+	btn.MouseEnter:Connect(function()
+		if activeTab ~= def.name then
+			tween(btn, 0.12, { BackgroundColor3 = PALETTE.SurfaceBg })
+		end
+	end)
+	btn.MouseLeave:Connect(function()
+		if activeTab ~= def.name then
+			tween(btn, 0.12, { BackgroundColor3 = PALETTE.SidebarBg })
+		end
+	end)
+	btn.MouseButton1Click:Connect(function()
+		selectTab(def.name)
+	end)
+end
+
+-- ============================================================================
+-- 14. LAUNCH & QUEUE ENGINE
+-- ============================================================================
+
+local refreshQueueTab = function() end
+local refreshCardQueueButtons = function() end
+
+local function updateQueueIndicators()
+	if queuedEntry then
+		statusLeftDot.BackgroundColor3 = PALETTE.Green
+		statusTextLabel.Text = string.format("Queue: %s [%s] -> Ready", queuedEntry.name, tostring(queuedEntry.placeId))
+		if queueBadgeLabel then
+			queueBadgeLabel.Text = "1"
+			queueBadgeLabel.TextColor3 = PALETTE.AccentBright
+		end
+	else
+		statusLeftDot.BackgroundColor3 = PALETTE.TextMuted
+		statusTextLabel.Text = "Queue: Idle • Select an experience to launch"
+		if queueBadgeLabel then
+			queueBadgeLabel.Text = "0"
+			queueBadgeLabel.TextColor3 = PALETTE.TextSecondary
+		end
+	end
+	refreshQueueTab()
+	refreshCardQueueButtons()
+end
+
+local function setQueuedExperience(entry)
+	if entry and entry.comingSoon then
+		if toastNotificationsEnabled then
+			showToast(entry.name, "Coming soon — not available yet", PALETTE.SoonText)
+		end
+		return
+	end
+	if queuedEntry and entry and queuedEntry.name == entry.name and queuedEntry.placeId == entry.placeId then
+		queuedEntry = nil
+		if toastNotificationsEnabled then
+			showToast("Queue Cleared", "Removed " .. entry.name .. " from queue", PALETTE.TextMuted)
+		end
+	else
+		queuedEntry = entry
+		if entry and toastNotificationsEnabled then
+			showToast("Added to Queue", entry.name .. " is ready to launch", PALETTE.Accent)
+		end
+	end
+	updateQueueIndicators()
+end
+
+local function launchExperience(entry)
+	if not entry then return end
+	if entry.comingSoon then
+		if toastNotificationsEnabled then
+			showToast(entry.name, "Coming soon — check Discord for updates", PALETTE.SoonText)
+		end
+		return
+	end
+	setHubVisibility(false, false)
+	if toastNotificationsEnabled then
+		showToast("Launching " .. entry.name .. "...", "Place ID: " .. tostring(entry.placeId), PALETTE.Accent)
+	end
+	task.spawn(function()
+		local ok, err = pcall(onLaunchExperience, entry)
+		if not ok then
+			warn("[SmoovHub] onLaunchExperience error: " .. tostring(err))
+		end
+	end)
+end
+
+local function createToggleSwitch(parent, initialState, onToggle)
+	local track = create("TextButton", {
+		Size = UDim2.fromOffset(42, 22),
+		BackgroundColor3 = initialState and PALETTE.Accent or PALETTE.SurfaceBg,
+		AutoButtonColor = false,
+		Text = "",
+		BorderSizePixel = 0,
+		ZIndex = 14,
+	}, parent)
+	addCorner(track, 11)
+	local st = addStroke(track, initialState and PALETTE.AccentBright or PALETTE.Border, 1, 0)
+
+	local knob = create("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = initialState and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
+		Size = UDim2.fromOffset(16, 16),
+		BackgroundColor3 = PALETTE.White,
+		BorderSizePixel = 0,
+		ZIndex = 15,
+	}, track)
+	addCorner(knob, 8)
+
+	local state = initialState
+	local function apply(val, silent)
+		state = val and true or false
+		tween(track, 0.14, { BackgroundColor3 = state and PALETTE.Accent or PALETTE.SurfaceBg })
+		tween(st, 0.14, { Color = state and PALETTE.AccentBright or PALETTE.Border })
+		tween(knob, 0.14, { Position = state and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0) })
+		if not silent and onToggle then
+			onToggle(state)
+		end
+	end
+
+	track.MouseButton1Click:Connect(function()
+		apply(not state)
+	end)
+
+	return {
+		button = track,
+		get = function() return state end,
+		set = apply,
+	}
+end
+
+-- ============================================================================
+-- 15. GAMES LIST TAB (PRIMARY PAGE)
+-- ============================================================================
+
+local gamesPage = pages["Games List"]
+gamesPage.AutomaticCanvasSize = Enum.AutomaticSize.Y
+
+create("UIListLayout", {
+	FillDirection = Enum.FillDirection.Vertical,
+	Padding = UDim.new(0, 10),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, gamesPage)
+
+local topControlsRow = create("Frame", {
+	Name = "TopControls",
+	LayoutOrder = 1,
+	Size = UDim2.new(1, 0, 0, 34),
+	BackgroundTransparency = 1,
+	ZIndex = 13,
+}, gamesPage)
+
+local searchContainer = create("Frame", {
+	Size = UDim2.new(1, -186, 1, 0),
+	BackgroundColor3 = PALETTE.InputBg,
+	BorderSizePixel = 0,
+	ZIndex = 13,
+}, topControlsRow)
+addCorner(searchContainer, 8)
+local searchStroke = addStroke(searchContainer, PALETTE.Border, 1, 0)
+
+create("TextLabel", {
+	Position = UDim2.fromOffset(10, 0),
+	Size = UDim2.fromOffset(16, 34),
+	BackgroundTransparency = 1,
+	Text = "Q",
+	Font = Enum.Font.GothamBold,
+	TextSize = 11,
+	TextColor3 = PALETTE.TextMuted,
+	ZIndex = 14,
+}, searchContainer)
+
+local searchBox = create("TextBox", {
+	Name = "ExperienceSearch",
+	Position = UDim2.fromOffset(28, 0),
+	Size = UDim2.new(1, -36, 1, 0),
+	BackgroundTransparency = 1,
+	ClearTextOnFocus = false,
+	PlaceholderText = "Search experiences by name or Place ID...",
+	PlaceholderColor3 = PALETTE.TextMuted,
+	Text = "",
+	Font = Enum.Font.Gotham,
+	TextSize = 12,
+	TextColor3 = PALETTE.TextPrimary,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 14,
+}, searchContainer)
+
+searchBox.Focused:Connect(function()
+	tween(searchStroke, 0.14, { Color = PALETTE.Accent })
+end)
+searchBox.FocusLost:Connect(function()
+	tween(searchStroke, 0.14, { Color = PALETTE.Border })
+end)
+
+local autoLaunchWrap = create("Frame", {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.fromScale(1, 0),
+	Size = UDim2.fromOffset(176, 34),
+	BackgroundColor3 = PALETTE.SurfaceBg,
+	BorderSizePixel = 0,
+	ZIndex = 13,
+}, topControlsRow)
+addCorner(autoLaunchWrap, 8)
+addStroke(autoLaunchWrap, PALETTE.Border, 1, 0)
+
+create("TextLabel", {
+	Position = UDim2.fromOffset(10, 0),
+	Size = UDim2.new(1, -58, 1, 0),
+	BackgroundTransparency = 1,
+	Text = "Auto-Launch On Join",
+	Font = Enum.Font.GothamSemibold,
+	TextSize = 11,
+	TextColor3 = PALETTE.TextSecondary,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	ZIndex = 14,
+}, autoLaunchWrap)
+
+local autoLaunchTopSwitch = createToggleSwitch(autoLaunchWrap, autoLaunchOnJoin, function(v)
+	autoLaunchOnJoin = v
+	if toastNotificationsEnabled then
+		showToast("Auto-Launch On Join", v and "Enabled for matching experiences" or "Disabled", v and PALETTE.Green or PALETTE.TextMuted)
+	end
+end)
+autoLaunchTopSwitch.button.AnchorPoint = Vector2.new(1, 0.5)
+autoLaunchTopSwitch.button.Position = UDim2.new(1, -8, 0.5, 0)
+
+local headerRow = create("Frame", {
+	Name = "HeaderRow",
+	LayoutOrder = 2,
+	Size = UDim2.new(1, 0, 0, 26),
+	BackgroundTransparency = 1,
+	ZIndex = 13,
+}, gamesPage)
+
+local supportedHeaderLabel = create("TextLabel", {
+	Size = UDim2.new(1, -40, 1, 0),
+	BackgroundTransparency = 1,
+	Text = string.format("Supported Experiences (%d Games)", #orderedExperiences),
+	Font = Enum.Font.GothamBold,
+	TextSize = 15,
+	TextColor3 = PALETTE.TextPrimary,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 14,
+}, headerRow)
+
+local refreshBtn = create("TextButton", {
+	Name = "RefreshButton",
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, 0, 0.5, 0),
+	Size = UDim2.fromOffset(26, 26),
+	BackgroundColor3 = PALETTE.SurfaceBg,
+	AutoButtonColor = false,
+	Text = "R",
+	Font = Enum.Font.GothamBold,
+	TextSize = 12,
+	TextColor3 = PALETTE.TextSecondary,
+	BorderSizePixel = 0,
+	ZIndex = 14,
+}, headerRow)
+addCorner(refreshBtn, 7)
+local refreshStroke = addStroke(refreshBtn, PALETTE.Border, 1, 0)
+
+local cardGridContainer = create("Frame", {
+	Name = "CardsGrid",
+	LayoutOrder = 3,
+	Size = UDim2.new(1, 0, 0, 0),
+	BackgroundTransparency = 1,
+	ZIndex = 13,
+}, gamesPage)
+
+local cardsGridLayout = create("UIGridLayout", {
+	CellSize = UDim2.new(0.5, -6, 0, 224),
+	CellPadding = UDim2.fromOffset(10, 10),
+	FillDirection = Enum.FillDirection.Horizontal,
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, cardGridContainer)
+
+local function syncCardsGridHeight()
+	cardGridContainer.Size = UDim2.new(1, 0, 0, cardsGridLayout.AbsoluteContentSize.Y + 4)
+end
+cardsGridLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(syncCardsGridHeight)
+
+local cardItems = {}
+
+local function renderExperienceCards()
+	for _, item in ipairs(cardItems) do
+		if item.card and item.card.Parent then
+			item.card:Destroy()
+		end
+	end
+	table.clear(cardItems)
+
+	local visibleCount = 0
+	for i, entry in ipairs(orderedExperiences) do
+		local q = string.lower(searchQuery)
+		local matches = (q == "")
+			or string.find(string.lower(entry.name), q, 1, true) ~= nil
+			or string.find(tostring(entry.placeId), q, 1, true) ~= nil
+
+		if matches then
+			visibleCount += 1
+			local isSoon = entry.comingSoon == true
+
+			local card = create("Frame", {
+				Name = "ExpCard_" .. entry.name,
+				LayoutOrder = i,
+				BackgroundColor3 = isSoon and PALETTE.SurfaceSoon or PALETTE.SurfaceBg,
+				BorderSizePixel = 0,
+				ClipsDescendants = true,
+				ZIndex = 14,
+			}, cardGridContainer)
+			addCorner(card, 10)
+			local cardStroke = addStroke(
+				card,
+				isSoon and PALETTE.BorderSoon or (entry.isCurrent and PALETTE.Green or PALETTE.Border),
+				1,
+				isSoon and 0.35 or (entry.isCurrent and 0.15 or 0)
+			)
+
+			-- 1. Game Thumbnail Banner
+			local banner = create("Frame", {
+				Name = "Banner",
+				Size = UDim2.new(1, 0, 0, 82),
+				BackgroundColor3 = PALETTE.InputBg,
+				BorderSizePixel = 0,
+				ClipsDescendants = true,
+				ZIndex = 15,
+			}, card)
+
+			if type(entry.placeId) == "number" and entry.placeId > 0 then
+				create("ImageLabel", {
+					Name = "Thumbnail",
+					Size = UDim2.fromScale(1, 1),
+					BackgroundTransparency = 1,
+					Image = string.format("rbxthumb://type=Asset&id=%d&w=768&h=432", entry.placeId),
+					ImageColor3 = isSoon and Color3.fromRGB(95, 98, 112) or PALETTE.White,
+					ImageTransparency = isSoon and 0.38 or 0,
+					ScaleType = Enum.ScaleType.Crop,
+					ZIndex = 15,
+				}, banner)
+			else
+				local fallbackBg = create("Frame", {
+					Size = UDim2.fromScale(1, 1),
+					BackgroundColor3 = isSoon and PALETTE.SoonBg or PALETTE.AccentSoft,
+					BorderSizePixel = 0,
+					ZIndex = 15,
+				}, banner)
+				create("TextLabel", {
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.fromScale(0.5, 0.45),
+					Size = UDim2.new(1, -20, 0, 28),
+					BackgroundTransparency = 1,
+					Text = string.upper(entry.name),
+					Font = Enum.Font.GothamBlack,
+					TextSize = 13,
+					TextColor3 = isSoon and PALETTE.TextDisabled or PALETTE.AccentBright,
+					TextTransparency = isSoon and 0.2 or 0.25,
+					ZIndex = 16,
+				}, fallbackBg)
+			end
+
+			-- Dark grey dim overlay for Coming Soon banners
+			if isSoon then
+				create("Frame", {
+					Size = UDim2.fromScale(1, 1),
+					BackgroundColor3 = Color3.fromRGB(14, 15, 20),
+					BackgroundTransparency = 0.45,
+					BorderSizePixel = 0,
+					ZIndex = 16,
+				}, banner)
+			end
+
+			local fadeOverlay = create("Frame", {
+				AnchorPoint = Vector2.new(0, 1),
+				Position = UDim2.fromScale(0, 1),
+				Size = UDim2.new(1, 0, 0, 42),
+				BackgroundColor3 = isSoon and PALETTE.SurfaceSoon or PALETTE.SurfaceBg,
+				BorderSizePixel = 0,
+				ZIndex = 17,
+			}, banner)
+			create("UIGradient", {
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1),
+					NumberSequenceKeypoint.new(1, 0),
+				}),
+				Rotation = 90,
+			}, fadeOverlay)
+
+			-- Card Body
+			local body = create("Frame", {
+				Position = UDim2.fromOffset(0, 82),
+				Size = UDim2.new(1, 0, 1, -82),
+				BackgroundTransparency = 1,
+				ZIndex = 15,
+			}, card)
+			addPadding(body, 6, 10, 9, 10)
+
+			-- 2. Experience Name + Status Badge
+			local badgeKey = isSoon and "SOON" or (entry.isCurrent and "CURRENT" or string.upper(entry.badge or "ACTIVE"))
+			local bStyle = BADGE_STYLES[badgeKey] or BADGE_STYLES.ACTIVE
+			local badgeW = math.max(52, #badgeKey * 7 + 14)
+
+			local titleRow = create("Frame", {
+				Size = UDim2.new(1, 0, 0, 20),
+				BackgroundTransparency = 1,
+				ZIndex = 16,
+			}, body)
+
+			create("TextLabel", {
+				Size = UDim2.new(1, -(badgeW + 6), 1, 0),
+				BackgroundTransparency = 1,
+				Text = entry.name,
+				Font = Enum.Font.GothamBold,
+				TextSize = 14,
+				TextColor3 = isSoon and PALETTE.TextDisabled or PALETTE.TextPrimary,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				ZIndex = 16,
+			}, titleRow)
+
+			local badgePill = create("Frame", {
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, 0, 0.5, 0),
+				Size = UDim2.fromOffset(badgeW, 18),
+				BackgroundColor3 = bStyle.bg,
+				BorderSizePixel = 0,
+				ZIndex = 16,
+			}, titleRow)
+			addCorner(badgePill, 5)
+			addStroke(badgePill, bStyle.stroke, 1, 0.2)
+
+			create("TextLabel", {
+				Size = UDim2.fromScale(1, 1),
+				BackgroundTransparency = 1,
+				Text = badgeKey,
+				Font = Enum.Font.GothamBold,
+				TextSize = 9,
+				TextColor3 = bStyle.text,
+				ZIndex = 17,
+			}, badgePill)
+
+			-- Place ID label
+			local pidText = (entry.placeId and entry.placeId > 0)
+				and ("Place ID: " .. tostring(entry.placeId))
+				or "Place ID: TBA"
+
+			create("TextLabel", {
+				Position = UDim2.fromOffset(0, 20),
+				Size = UDim2.new(1, 0, 0, 14),
+				BackgroundTransparency = 1,
+				Text = pidText,
+				Font = Enum.Font.Gotham,
+				TextSize = 10,
+				TextColor3 = isSoon and PALETTE.TextDisabled or PALETTE.TextMuted,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				ZIndex = 16,
+			}, body)
+
+			-- 3. Highlights bullet list
+			local bulletsHolder = create("Frame", {
+				Position = UDim2.fromOffset(0, 39),
+				Size = UDim2.new(1, 0, 0, 50),
+				BackgroundTransparency = 1,
+				ZIndex = 16,
+			}, body)
+			create("UIListLayout", {
+				FillDirection = Enum.FillDirection.Vertical,
+				Padding = UDim.new(0, 2),
+				SortOrder = Enum.SortOrder.LayoutOrder,
+			}, bulletsHolder)
+
+			for bIdx = 1, math.min(3, #entry.highlights) do
+				create("TextLabel", {
+					LayoutOrder = bIdx,
+					Size = UDim2.new(1, 0, 0, 15),
+					BackgroundTransparency = 1,
+					Text = "•  " .. tostring(entry.highlights[bIdx]),
+					Font = Enum.Font.Gotham,
+					TextSize = 11,
+					TextColor3 = isSoon and PALETTE.TextDisabled or PALETTE.TextSecondary,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextTruncate = Enum.TextTruncate.AtEnd,
+					ZIndex = 16,
+				}, bulletsHolder)
+			end
+
+			-- 4. Bottom Row: Queue button (left) + LAUNCH / SOON button (right)
+			local queueBtn = create("TextButton", {
+				Name = "QueueBtn",
+				AnchorPoint = Vector2.new(0, 1),
+				Position = UDim2.fromScale(0, 1),
+				Size = UDim2.fromOffset(66, 26),
+				BackgroundColor3 = isSoon and PALETTE.SoonBg or PALETTE.InputBg,
+				AutoButtonColor = false,
+				Active = not isSoon,
+				Text = isSoon and "Locked" or "Queue",
+				Font = Enum.Font.GothamSemibold,
+				TextSize = 11,
+				TextColor3 = isSoon and PALETTE.TextDisabled or PALETTE.TextSecondary,
+				BorderSizePixel = 0,
+				ZIndex = 16,
+			}, body)
+			addCorner(queueBtn, 6)
+			local qStroke = addStroke(queueBtn, isSoon and PALETTE.BorderSoon or PALETTE.Border, 1, isSoon and 0.3 or 0)
+
+			local launchBtn = create("TextButton", {
+				Name = "LaunchBtn",
+				AnchorPoint = Vector2.new(1, 1),
+				Position = UDim2.fromScale(1, 1),
+				Size = UDim2.fromOffset(96, 26),
+				BackgroundColor3 = isSoon and PALETTE.SoonBg or PALETTE.Accent,
+				AutoButtonColor = false,
+				Active = not isSoon,
+				Text = isSoon and "SOON" or "LAUNCH",
+				Font = Enum.Font.GothamBold,
+				TextSize = 11,
+				TextColor3 = isSoon and PALETTE.SoonText or PALETTE.White,
+				BorderSizePixel = 0,
+				ZIndex = 16,
+			}, body)
+			addCorner(launchBtn, 6)
+			addStroke(launchBtn, isSoon and PALETTE.SoonStroke or PALETTE.AccentBright, 1, isSoon and 0.35 or 0.35)
+
+			if not isSoon then
+				card.MouseEnter:Connect(function()
+					tween(card, 0.15, { BackgroundColor3 = PALETTE.SurfaceHover })
+					if not entry.isCurrent then
+						tween(cardStroke, 0.15, { Color = PALETTE.BorderBright })
+					end
+				end)
+				card.MouseLeave:Connect(function()
+					tween(card, 0.15, { BackgroundColor3 = PALETTE.SurfaceBg })
+					if not entry.isCurrent then
+						tween(cardStroke, 0.15, { Color = PALETTE.Border })
+					end
+				end)
+
+				launchBtn.MouseEnter:Connect(function()
+					tween(launchBtn, 0.12, { BackgroundColor3 = PALETTE.AccentBright })
+				end)
+				launchBtn.MouseLeave:Connect(function()
+					tween(launchBtn, 0.12, { BackgroundColor3 = PALETTE.Accent })
+				end)
+				launchBtn.MouseButton1Click:Connect(function()
+					tween(launchBtn, 0.08, { BackgroundColor3 = PALETTE.AccentDark })
+					launchExperience(entry)
+				end)
+
+				queueBtn.MouseButton1Click:Connect(function()
+					setQueuedExperience(entry)
+				end)
+			end
+
+			table.insert(cardItems, {
+				card = card,
+				entry = entry,
+				queueBtn = queueBtn,
+				qStroke = qStroke,
+			})
+		end
+	end
+
+	supportedHeaderLabel.Text = (searchQuery == "")
+		and string.format("Supported Experiences (%d Games)", #orderedExperiences)
+		or string.format("Supported Experiences (%d of %d Games)", visibleCount, #orderedExperiences)
+
+	refreshCardQueueButtons()
+	task.defer(syncCardsGridHeight)
+end
+
+refreshCardQueueButtons = function()
+	for _, item in ipairs(cardItems) do
+		if not item.entry.comingSoon then
+			local isQueued = queuedEntry and queuedEntry.name == item.entry.name and queuedEntry.placeId == item.entry.placeId
+			item.queueBtn.Text = isQueued and "Queued" or "Queue"
+			item.queueBtn.TextColor3 = isQueued and PALETTE.AccentBright or PALETTE.TextSecondary
+			item.queueBtn.BackgroundColor3 = isQueued and PALETTE.AccentSoft or PALETTE.InputBg
+			item.qStroke.Color = isQueued and PALETTE.Accent or PALETTE.Border
+		end
+	end
+end
+
+searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+	searchQuery = (searchBox.Text or ""):match("^%s*(.-)%s*$")
+	renderExperienceCards()
+end)
+
+refreshBtn.MouseEnter:Connect(function()
+	tween(refreshBtn, 0.12, { BackgroundColor3 = PALETTE.SurfaceHover, TextColor3 = PALETTE.TextPrimary })
+	tween(refreshStroke, 0.12, { Color = PALETTE.Accent })
+end)
+refreshBtn.MouseLeave:Connect(function()
+	tween(refreshBtn, 0.12, { BackgroundColor3 = PALETTE.SurfaceBg, TextColor3 = PALETTE.TextSecondary })
+	tween(refreshStroke, 0.12, { Color = PALETTE.Border })
+end)
+refreshBtn.MouseButton1Click:Connect(function()
+	renderExperienceCards()
+	if toastNotificationsEnabled then
+		showToast("Experiences Refreshed", string.format("Loaded %d experiences", #orderedExperiences), PALETTE.Accent)
+	end
+end)
+
+-- ============================================================================
+-- 16. HOME TAB
+-- ============================================================================
+
+do
+	local homePage = pages["Home"]
+	create("UIListLayout", {
+		FillDirection = Enum.FillDirection.Vertical,
+		Padding = UDim.new(0, 12),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, homePage)
+
+	local hero = create("Frame", {
+		LayoutOrder = 1,
+		Size = UDim2.new(1, 0, 0, 118),
+		BackgroundColor3 = PALETTE.SurfaceBg,
+		BorderSizePixel = 0,
+		ZIndex = 13,
+	}, homePage)
+	addCorner(hero, 10)
+	addStroke(hero, PALETTE.Border, 1, 0)
+	addPadding(hero, 16)
+
+	create("TextLabel", {
+		Size = UDim2.new(1, -150, 0, 22),
+		BackgroundTransparency = 1,
+		Text = "Welcome back, " .. player.DisplayName,
+		Font = Enum.Font.GothamBold,
+		TextSize = 17,
+		TextColor3 = PALETTE.TextPrimary,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 14,
+	}, hero)
+
+	create("TextLabel", {
+		Position = UDim2.fromOffset(0, 26),
+		Size = UDim2.new(1, -150, 0, 34),
+		BackgroundTransparency = 1,
+		Text = currentDetectedEntry
+			and ("Detected active experience: " .. currentDetectedEntry.name .. " (" .. tostring(currentPlaceId) .. ").")
+			or ("Current Place ID: " .. tostring(currentPlaceId) .. ". Open Games List to launch Fight in a School."),
+		Font = Enum.Font.Gotham,
+		TextSize = 12,
+		TextColor3 = PALETTE.TextSecondary,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		ZIndex = 14,
+	}, hero)
+
+	local quickBtn = create("TextButton", {
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.fromScale(0, 1),
+		Size = UDim2.fromOffset(156, 28),
+		BackgroundColor3 = PALETTE.Accent,
+		AutoButtonColor = false,
+		Text = currentDetectedEntry and "LAUNCH CURRENT" or "BROWSE GAMES",
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		TextColor3 = PALETTE.White,
+		BorderSizePixel = 0,
+		ZIndex = 14,
+	}, hero)
+	addCorner(quickBtn, 7)
+	quickBtn.MouseEnter:Connect(function() tween(quickBtn, 0.12, { BackgroundColor3 = PALETTE.AccentBright }) end)
+	quickBtn.MouseLeave:Connect(function() tween(quickBtn, 0.12, { BackgroundColor3 = PALETTE.Accent }) end)
+	quickBtn.MouseButton1Click:Connect(function()
+		if currentDetectedEntry then
+			launchExperience(currentDetectedEntry)
+		else
+			selectTab("Games List")
+		end
+	end)
+
+	local statsGrid = create("Frame", {
+		LayoutOrder = 2,
+		Size = UDim2.new(1, 0, 0, 74),
+		BackgroundTransparency = 1,
+		ZIndex = 13,
+	}, homePage)
+	create("UIGridLayout", {
+		CellSize = UDim2.new(0.333, -7, 1, 0),
+		CellPadding = UDim2.fromOffset(10, 0),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, statsGrid)
+
+	local function makeStatCard(order, label, initialValue, accentColor)
+		local sc = create("Frame", {
+			LayoutOrder = order,
+			BackgroundColor3 = PALETTE.SurfaceBg,
+			BorderSizePixel = 0,
+			ZIndex = 13,
+		}, statsGrid)
+		addCorner(sc, 9)
+		addStroke(sc, PALETTE.Border, 1, 0)
+		addPadding(sc, 10, 12, 10, 12)
+
+		create("TextLabel", {
+			Size = UDim2.new(1, 0, 0, 16),
+			BackgroundTransparency = 1,
+			Text = label,
+			Font = Enum.Font.GothamMedium,
+			TextSize = 11,
+			TextColor3 = PALETTE.TextMuted,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 14,
+		}, sc)
+
+		local val = create("TextLabel", {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.fromScale(0, 1),
+			Size = UDim2.new(1, 0, 0, 26),
+			BackgroundTransparency = 1,
+			Text = initialValue,
+			Font = Enum.Font.GothamBold,
+			TextSize = 16,
+			TextColor3 = accentColor or PALETTE.TextPrimary,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			ZIndex = 14,
+		}, sc)
+		return val
+	end
+
+	makeStatCard(1, "Active Games", "1 (4 Soon)", PALETTE.AccentBright)
+	makeStatCard(2, "Place Detection", currentDetectedEntry and "Matched" or "Standby", currentDetectedEntry and PALETTE.Green or PALETTE.TextPrimary)
+	local uptimeVal = makeStatCard(3, "Session Timer", "0:00", PALETTE.Cyan)
+
+	task.spawn(function()
+		while gui.Parent do
+			local sec = math.floor(os.clock() - startClock)
+			uptimeVal.Text = string.format("%d:%02d", sec // 60, sec % 60)
+			task.wait(1)
+		end
+	end)
+
+	local controlsCard = create("Frame", {
+		LayoutOrder = 3,
+		Size = UDim2.new(1, 0, 0, 118),
+		BackgroundColor3 = PALETTE.SurfaceBg,
+		BorderSizePixel = 0,
+		ZIndex = 13,
+	}, homePage)
+	addCorner(controlsCard, 10)
+	addStroke(controlsCard, PALETTE.Border, 1, 0)
+	addPadding(controlsCard, 12, 14, 12, 14)
+
+	create("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 20),
+		BackgroundTransparency = 1,
+		Text = "Cross-Platform Shortcuts",
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		TextColor3 = PALETTE.TextPrimary,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 14,
+	}, controlsCard)
+
+	local notes = {
+		"•  PC: Press RightControl to toggle the hub window anytime.",
+		"•  Mobile: Tap the draggable 'S' floating button when minimized or closed.",
+		"•  Controller: Press DPadLeft to toggle hub visibility.",
+		"•  Queue: Add an active experience from Games List or Launch Queue.",
+	}
+	for idx, line in ipairs(notes) do
+		create("TextLabel", {
+			Position = UDim2.fromOffset(0, 24 + (idx - 1) * 18),
+			Size = UDim2.new(1, 0, 0, 16),
+			BackgroundTransparency = 1,
+			Text = line,
+			Font = Enum.Font.Gotham,
+			TextSize = 11,
+			TextColor3 = PALETTE.TextSecondary,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 14,
+		}, controlsCard)
+	end
+end
+
+-- ============================================================================
+-- 17. LAUNCH QUEUE TAB
+-- ============================================================================
+
+do
+	local queuePage = pages["Launch Queue"]
+	create("UIListLayout", {
+		FillDirection = Enum.FillDirection.Vertical,
+		Padding = UDim.new(0, 10),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, queuePage)
+
+	local activeQueueCard = create("Frame", {
+		LayoutOrder = 1,
+		Size = UDim2.new(1, 0, 0, 88),
+		BackgroundColor3 = PALETTE.SurfaceBg,
+		BorderSizePixel = 0,
+		ZIndex = 13,
+	}, queuePage)
+	addCorner(activeQueueCard, 10)
+	local activeQueueStroke = addStroke(activeQueueCard, PALETTE.Border, 1, 0)
+	addPadding(activeQueueCard, 12, 14, 12, 14)
+
+	create("TextLabel", {
+		Size = UDim2.new(1, -210, 0, 16),
+		BackgroundTransparency = 1,
+		Text = "CURRENTLY QUEUED",
+		Font = Enum.Font.GothamBold,
+		TextSize = 10,
+		TextColor3 = PALETTE.AccentBright,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 14,
+	}, activeQueueCard)
+
+	local queuedNameLbl = create("TextLabel", {
+		Position = UDim2.fromOffset(0, 20),
+		Size = UDim2.new(1, -210, 0, 22),
+		BackgroundTransparency = 1,
+		Text = "No experience queued",
+		Font = Enum.Font.GothamBold,
+		TextSize = 16,
+		TextColor3 = PALETTE.TextPrimary,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 14,
+	}, activeQueueCard)
+
+	local queuedPidLbl = create("TextLabel", {
+		Position = UDim2.fromOffset(0, 44),
+		Size = UDim2.new(1, -210, 0, 16),
+		BackgroundTransparency = 1,
+		Text = "Select an active experience below to add it to the Launch Queue.",
+		Font = Enum.Font.Gotham,
+		TextSize = 11,
+		TextColor3 = PALETTE.TextMuted,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 14,
+	}, activeQueueCard)
+
+	local qBtnHolder = create("Frame", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, 0, 0.5, 0),
+		Size = UDim2.fromOffset(196, 30),
+		BackgroundTransparency = 1,
+		ZIndex = 14,
+	}, activeQueueCard)
+	create("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		HorizontalAlignment = Enum.HorizontalAlignment.Right,
+		Padding = UDim.new(0, 8),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, qBtnHolder)
+
+	local clearQueueBtn = create("TextButton", {
+		LayoutOrder = 1,
+		Size = UDim2.fromOffset(92, 30),
+		BackgroundColor3 = PALETTE.RedBg,
+		AutoButtonColor = false,
+		Text = "Clear Queue",
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		TextColor3 = PALETTE.Red,
+		BorderSizePixel = 0,
+		ZIndex = 15,
+	}, qBtnHolder)
+	addCorner(clearQueueBtn, 7)
+	addStroke(clearQueueBtn, Color3.fromRGB(160, 45, 45), 1, 0.2)
+
+	local launchQueuedBtn = create("TextButton", {
+		LayoutOrder = 2,
+		Size = UDim2.fromOffset(96, 30),
+		BackgroundColor3 = PALETTE.Accent,
+		AutoButtonColor = false,
+		Text = "LAUNCH",
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		TextColor3 = PALETTE.White,
+		BorderSizePixel = 0,
+		ZIndex = 15,
+	}, qBtnHolder)
+	addCorner(launchQueuedBtn, 7)
+
+	clearQueueBtn.MouseButton1Click:Connect(function()
+		if queuedEntry then
+			queuedEntry = nil
+			updateQueueIndicators()
+			if toastNotificationsEnabled then
+				showToast("Queue Cleared", "Launch Queue is now empty", PALETTE.TextMuted)
+			end
+		end
+	end)
+
+	launchQueuedBtn.MouseButton1Click:Connect(function()
+		if queuedEntry then
+			launchExperience(queuedEntry)
+		elseif toastNotificationsEnabled then
+			showToast("Queue Empty", "Queue an experience first", PALETTE.Gold)
+		end
+	end)
+
+	create("TextLabel", {
+		LayoutOrder = 2,
+		Size = UDim2.new(1, 0, 0, 20),
+		BackgroundTransparency = 1,
+		Text = "Queue an Experience",
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		TextColor3 = PALETTE.TextPrimary,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 13,
+	}, queuePage)
+
+	local queueListRows = {}
+	for idx, entry in ipairs(orderedExperiences) do
+		local isSoon = entry.comingSoon == true
+		local row = create("Frame", {
+			LayoutOrder = 2 + idx,
+			Size = UDim2.new(1, 0, 0, 44),
+			BackgroundColor3 = isSoon and PALETTE.SurfaceSoon or PALETTE.SurfaceBg,
+			BorderSizePixel = 0,
+			ZIndex = 13,
+		}, queuePage)
+		addCorner(row, 8)
+		local rStroke = addStroke(row, isSoon and PALETTE.BorderSoon or PALETTE.Border, 1, isSoon and 0.35 or 0)
+
+		create("TextLabel", {
+			Position = UDim2.fromOffset(12, 6),
+			Size = UDim2.new(1, -120, 0, 16),
+			BackgroundTransparency = 1,
+			Text = entry.name .. (isSoon and "  [SOON]" or (entry.isCurrent and "  [CURRENT]" or "")),
+			Font = Enum.Font.GothamBold,
+			TextSize = 12,
+			TextColor3 = isSoon and PALETTE.TextDisabled or PALETTE.TextPrimary,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			ZIndex = 14,
+		}, row)
+
+		create("TextLabel", {
+			Position = UDim2.fromOffset(12, 23),
+			Size = UDim2.new(1, -120, 0, 14),
+			BackgroundTransparency = 1,
+			Text = (entry.placeId and entry.placeId > 0) and ("Place ID: " .. tostring(entry.placeId)) or "Place ID: TBA",
+			Font = Enum.Font.Gotham,
+			TextSize = 10,
+			TextColor3 = isSoon and PALETTE.TextDisabled or PALETTE.TextMuted,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 14,
+		}, row)
+
+		local rowBtn = create("TextButton", {
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -10, 0.5, 0),
+			Size = UDim2.fromOffset(92, 26),
+			BackgroundColor3 = isSoon and PALETTE.SoonBg or PALETTE.InputBg,
+			AutoButtonColor = false,
+			Active = not isSoon,
+			Text = isSoon and "SOON" or "Queue",
+			Font = Enum.Font.GothamBold,
+			TextSize = 11,
+			TextColor3 = isSoon and PALETTE.TextDisabled or PALETTE.TextSecondary,
+			BorderSizePixel = 0,
+			ZIndex = 14,
+		}, row)
+		addCorner(rowBtn, 6)
+		local rbStroke = addStroke(rowBtn, isSoon and PALETTE.BorderSoon or PALETTE.Border, 1, isSoon and 0.35 or 0)
+
+		if not isSoon then
+			rowBtn.MouseButton1Click:Connect(function()
+				setQueuedExperience(entry)
+			end)
+		end
+
+		table.insert(queueListRows, {
+			entry = entry,
+			btn = rowBtn,
+			btnStroke = rbStroke,
+			rowStroke = rStroke,
+		})
+	end
+
+	refreshQueueTab = function()
+		if queuedEntry then
+			queuedNameLbl.Text = queuedEntry.name
+			queuedPidLbl.Text = "Place ID: " .. tostring(queuedEntry.placeId) .. " • Ready to launch"
+			activeQueueStroke.Color = PALETTE.Accent
+			clearQueueBtn.Visible = true
+			launchQueuedBtn.BackgroundColor3 = PALETTE.Accent
+		else
+			queuedNameLbl.Text = "No experience queued"
+			queuedPidLbl.Text = "Select an active experience below to add it to the Launch Queue."
+			activeQueueStroke.Color = PALETTE.Border
+			clearQueueBtn.Visible = false
+			launchQueuedBtn.BackgroundColor3 = PALETTE.SurfaceHover
+		end
+
+		for _, r in ipairs(queueListRows) do
+			if not r.entry.comingSoon then
+				local active = queuedEntry and queuedEntry.name == r.entry.name and queuedEntry.placeId == r.entry.placeId
+				r.btn.Text = active and "Queued" or "Queue"
+				r.btn.BackgroundColor3 = active and PALETTE.AccentSoft or PALETTE.InputBg
+				r.btn.TextColor3 = active and PALETTE.AccentBright or PALETTE.TextSecondary
+				r.btnStroke.Color = active and PALETTE.Accent or PALETTE.Border
+				r.rowStroke.Color = active and PALETTE.Accent or PALETTE.Border
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- 18. SETTINGS TAB
+-- ============================================================================
+
+do
+	local settingsPage = pages["Settings"]
+	create("UIListLayout", {
+		FillDirection = Enum.FillDirection.Vertical,
+		Padding = UDim.new(0, 10),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, settingsPage)
+
+	local function makeSettingRow(order, title, subtitle)
+		local row = create("Frame", {
+			LayoutOrder = order,
+			Size = UDim2.new(1, 0, 0, 50),
+			BackgroundColor3 = PALETTE.SurfaceBg,
+			BorderSizePixel = 0,
+			ZIndex = 13,
+		}, settingsPage)
+		addCorner(row, 9)
+		addStroke(row, PALETTE.Border, 1, 0)
+		addPadding(row, 8, 12, 8, 12)
+
+		create("TextLabel", {
+			Size = UDim2.new(1, -110, 0, 18),
+			BackgroundTransparency = 1,
+			Text = title,
+			Font = Enum.Font.GothamBold,
+			TextSize = 12,
+			TextColor3 = PALETTE.TextPrimary,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 14,
+		}, row)
+
+		create("TextLabel", {
+			Position = UDim2.fromOffset(0, 19),
+			Size = UDim2.new(1, -110, 0, 14),
+			BackgroundTransparency = 1,
+			Text = subtitle,
+			Font = Enum.Font.Gotham,
+			TextSize = 10,
+			TextColor3 = PALETTE.TextMuted,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 14,
+		}, row)
+
+		return row
+	end
+
+	local r1 = makeSettingRow(1, "Auto-Launch On Join", "Automatically invoke launch callback when joining a matching Place ID")
+	local r1Switch = createToggleSwitch(r1, autoLaunchOnJoin, function(v)
+		autoLaunchOnJoin = v
+		autoLaunchTopSwitch.set(v, true)
+	end)
+	r1Switch.button.AnchorPoint = Vector2.new(1, 0.5)
+	r1Switch.button.Position = UDim2.new(1, 0, 0.5, 0)
+
+	local r2 = makeSettingRow(2, "Toast Notifications", "Show launch and queue status banners")
+	local r2Switch = createToggleSwitch(r2, toastNotificationsEnabled, function(v)
+		toastNotificationsEnabled = v
+	end)
+	r2Switch.button.AnchorPoint = Vector2.new(1, 0.5)
+	r2Switch.button.Position = UDim2.new(1, 0, 0.5, 0)
+
+	local r3 = makeSettingRow(3, "UI Scale Multiplier", "Cycle hub window scale between Compact, Default, and Large")
+	local scaleOptions = { { "Compact (0.85x)", 0.85 }, { "Default (1.00x)", 1.0 }, { "Large (1.10x)", 1.1 } }
+	local scaleIdx = 2
+	local scaleBtn = create("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, 0, 0.5, 0),
+		Size = UDim2.fromOffset(106, 26),
+		BackgroundColor3 = PALETTE.InputBg,
+		AutoButtonColor = false,
+		Text = scaleOptions[scaleIdx][1],
+		Font = Enum.Font.GothamSemibold,
+		TextSize = 10,
+		TextColor3 = PALETTE.TextPrimary,
+		BorderSizePixel = 0,
+		ZIndex = 14,
+	}, r3)
+	addCorner(scaleBtn, 6)
+	addStroke(scaleBtn, PALETTE.Border, 1, 0)
+	scaleBtn.MouseButton1Click:Connect(function()
+		scaleIdx = (scaleIdx % #scaleOptions) + 1
+		scaleBtn.Text = scaleOptions[scaleIdx][1]
+		userScaleMultiplier = scaleOptions[scaleIdx][2]
+		updateResponsiveScale()
+	end)
+
+	local r4 = makeSettingRow(4, "Toggle Keybind", "Keyboard & Controller shortcuts to toggle visibility")
+	local bindPill = create("TextLabel", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, 0, 0.5, 0),
+		Size = UDim2.fromOffset(130, 26),
+		BackgroundColor3 = PALETTE.InputBg,
+		Text = "RCtrl / DPadLeft",
+		Font = Enum.Font.GothamBold,
+		TextSize = 10,
+		TextColor3 = PALETTE.AccentBright,
+		ZIndex = 14,
+	}, r4)
+	addCorner(bindPill, 6)
+	addStroke(bindPill, PALETTE.Border, 1, 0)
+
+	local unloadBtn = create("TextButton", {
+		LayoutOrder = 5,
+		Size = UDim2.new(1, 0, 0, 36),
+		BackgroundColor3 = PALETTE.RedBg,
+		AutoButtonColor = false,
+		Text = "Destroy SmoovHubGui",
+		Font = Enum.Font.GothamBold,
+		TextSize = 12,
+		TextColor3 = PALETTE.Red,
+		BorderSizePixel = 0,
+		ZIndex = 13,
+	}, settingsPage)
+	addCorner(unloadBtn, 9)
+	addStroke(unloadBtn, Color3.fromRGB(160, 45, 45), 1, 0.25)
+	unloadBtn.MouseButton1Click:Connect(function()
+		gui:Destroy()
+	end)
+end
+
+-- ============================================================================
+-- 19. COMMUNITY TAB
+-- ============================================================================
+
+do
+	local commPage = pages["Community"]
+	create("UIListLayout", {
+		FillDirection = Enum.FillDirection.Vertical,
+		Padding = UDim.new(0, 12),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, commPage)
+
+	local discordCard = create("Frame", {
+		LayoutOrder = 1,
+		Size = UDim2.new(1, 0, 0, 114),
+		BackgroundColor3 = PALETTE.SurfaceBg,
+		BorderSizePixel = 0,
+		ZIndex = 13,
+	}, commPage)
+	addCorner(discordCard, 10)
+	addStroke(discordCard, PALETTE.Accent, 1, 0.35)
+	addPadding(discordCard, 16)
+
+	create("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 22),
+		BackgroundTransparency = 1,
+		Text = "Smoov.lol Community Discord",
+		Font = Enum.Font.GothamBold,
+		TextSize = 16,
+		TextColor3 = PALETTE.TextPrimary,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 14,
+	}, discordCard)
+
+	create("TextLabel", {
+		Position = UDim2.fromOffset(0, 24),
+		Size = UDim2.new(1, 0, 0, 20),
+		BackgroundTransparency = 1,
+		Text = "Invite: " .. DISCORD_INVITE .. " • Updates, new experience support & configs.",
+		Font = Enum.Font.Gotham,
+		TextSize = 12,
+		TextColor3 = PALETTE.TextSecondary,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 14,
+	}, discordCard)
+
+	local copyInviteBtn = create("TextButton", {
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.fromScale(0, 1),
+		Size = UDim2.fromOffset(168, 30),
+		BackgroundColor3 = PALETTE.Accent,
+		AutoButtonColor = false,
+		Text = "Copy Discord Invite",
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		TextColor3 = PALETTE.White,
+		BorderSizePixel = 0,
+		ZIndex = 14,
+	}, discordCard)
+	addCorner(copyInviteBtn, 7)
+	copyInviteBtn.MouseEnter:Connect(function() tween(copyInviteBtn, 0.12, { BackgroundColor3 = PALETTE.AccentBright }) end)
+	copyInviteBtn.MouseLeave:Connect(function() tween(copyInviteBtn, 0.12, { BackgroundColor3 = PALETTE.Accent }) end)
+	copyInviteBtn.MouseButton1Click:Connect(function()
+		local ok = copyToClipboard("https://" .. DISCORD_INVITE)
+		copyInviteBtn.Text = ok and "Copied!" or DISCORD_INVITE
+		showToast("Discord Invite", ok and "Link copied to clipboard" or DISCORD_INVITE, PALETTE.Accent)
+		task.delay(1.5, function()
+			if copyInviteBtn.Parent then
+				copyInviteBtn.Text = "Copy Discord Invite"
+			end
+		end)
+	end)
+
+	local infoCard = create("Frame", {
+		LayoutOrder = 2,
+		Size = UDim2.new(1, 0, 0, 96),
+		BackgroundColor3 = PALETTE.SurfaceBg,
+		BorderSizePixel = 0,
+		ZIndex = 13,
+	}, commPage)
+	addCorner(infoCard, 10)
+	addStroke(infoCard, PALETTE.Border, 1, 0)
+	addPadding(infoCard, 14)
+
+	create("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 20),
+		BackgroundTransparency = 1,
+		Text = "Hub Build Information",
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		TextColor3 = PALETTE.TextPrimary,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 14,
+	}, infoCard)
+
+	create("TextLabel", {
+		Position = UDim2.fromOffset(0, 24),
+		Size = UDim2.new(1, 0, 0, 44),
+		BackgroundTransparency = 1,
+		Text = "Edition: Smoov.lol Experience Hub (SMOOV V2)\nSupported Platforms: PC, Mobile Touch & Gamepad Controller",
+		Font = Enum.Font.Gotham,
+		TextSize = 11,
+		TextColor3 = PALETTE.TextSecondary,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		ZIndex = 14,
+	}, infoCard)
+end
+
+-- ============================================================================
+-- 20. CROSS-PLATFORM KEYBINDS & INITIALIZATION
+-- ============================================================================
+
+local inputConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed or UserInputService:GetFocusedTextBox() then return end
+	if input.KeyCode == Enum.KeyCode.RightControl or input.KeyCode == Enum.KeyCode.DPadLeft then
+		setHubVisibility(not isHubVisible, false)
+	end
+end)
+
+gui.Destroying:Connect(function()
+	if inputConn then
+		inputConn:Disconnect()
+	end
+end)
+
+-- Initial render
+renderExperienceCards()
+updateQueueIndicators()
+selectTab("Games List")
+collectFadeTargets()
+
+-- Subtle entrance animation
+main.Visible = true
+local startScale = uiScale.Scale
+uiScale.Scale = startScale * 0.94
+tween(uiScale, 0.22, { Scale = startScale }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+if currentDetectedEntry then
+	if autoLaunchOnJoin then
+		task.delay(0.45, function()
+			if gui.Parent then
+				launchExperience(currentDetectedEntry)
+			end
+		end)
+	elseif toastNotificationsEnabled then
+		showToast("Experience Detected", currentDetectedEntry.name .. " is active & prioritized", PALETTE.Green)
+	end
+end
